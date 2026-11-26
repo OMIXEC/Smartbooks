@@ -243,8 +243,6 @@ Run it only when invoked with args containing `tour`, or when the user asks what
 
 Shelves are user-curated sub-libraries that bias the librarian's ranking toward a project's preferred books. Shelves are a **soft preference** — the librarian still sees the full library and marketplace.
 
-Teams also have shelves: a department shelf is read by that department's members, and a whole-team shelf by everyone. Any member of a department can create, rename and fill its shelves, and anyone on the team can do the same for whole-team shelves.
-
 ### Recognizing the librarian's shelf output
 
 When an active shelf was honored, the librarian prefaces `## Reading List` with one of two lines:
@@ -259,25 +257,23 @@ Preference: active shelf "<name>" (N books, M in reading list).
 Preference: active shelf "<name>" detected, but no members ranked high enough to make the reading list.
 ```
 
-Individual entries may also be marked ` ★ active shelf` or ` ★ department shelf`. These markers are informational — preserve them verbatim when you echo the reading list back to the user. They communicate that the user's curation was honored, not that other books were excluded.
+Individual entries may also be marked ` ★ active shelf`. This marker is informational — preserve it verbatim when you echo the reading list back to the user. It communicates that the user's curation was honored, not that other books were excluded.
 
 ### When the user asks about shelves — run the command directly
 
-These are direct CLI requests. Run `sbs shelf` via bash and return the result; do **not** spawn the librarian or reader for shelf operations.
+These are direct CLI requests. Run `sbs shelf` via bash and return the result; do **not** spawn the librarian or reader for shelf operations. A project has exactly one shelf, tracked in `.smartbooks/shelf.json` — there is no multi-shelf registry and no `list` subcommand.
 
 | User intent | Command |
 |---|---|
-| "list my shelves" / "what shelves do I have" | `sbs shelf list` |
+| "set up a shelf for this project" | `sbs shelf init --name "<name>"` |
 | "what's my active shelf" | `sbs shelf current` |
-| "use my <name> shelf" / "switch to <name>" | `sbs shelf use <slug>` |
+| "show my shelf" / "what's on it" | `sbs shelf show` (pass a slug to check it matches: `sbs shelf show <slug>`) |
+| "use my <name> shelf" / "switch to <name>" | `sbs shelf use <slug>` (slug must match the project's existing shelf) |
 | "create a shelf called <name>" | `sbs shelf create "<name>"` |
-| "clear active shelf" | `sbs shelf use --clear` |
-| "add <id> to <shelf>" | `sbs shelf add <shelf> <id>` |
-| "remove <id> from <shelf>" | `sbs shelf remove <shelf> <id>` |
-| "delete the <name> shelf" | `sbs shelf delete <slug>` (`--confirm` required if non-empty) |
-| "show team shelves" | `sbs shelf list` (Scope column) |
-| "create a shelf for <Dept>" | `sbs shelf create "<name>" --department "<Dept>"` |
-| "create a shelf for the whole team" | `sbs shelf create "<name>" --team` |
+| "add <id> to the shelf" | `sbs shelf add <id>` (optional `--topics "<a,b>"`, `--why "<reason>"`) |
+| "remove <id> from the shelf" | `sbs shelf remove <id>` |
+| "delete the shelf" | `sbs shelf delete <slug>` |
+| "check the shelf is in sync" / "is my shelf missing anything" | `sbs shelf sync` |
 
 A refusal names who can do it; tell the user that, do not retry.
 
@@ -285,10 +281,10 @@ A refusal names who can do it; tell the user that, do not retry.
 
 When the user states sustained project focus ("I'm deep in Postgres perf this sprint", "my project is X") and no `ACTIVE SHELF` line is in the `<sbs>` context:
 
-1. Run `sbs shelf list --json` (one fast bash call).
+1. Run `sbs shelf current --json` (one fast bash call).
 2. Offer it in one line and never mutate the user's preferences silently:
-   - Matching shelf exists: `Tip: you have a 'postgres-perf' shelf. Want me to make it your active shelf, so searches lean toward it?` On yes, run `sbs shelf use <slug> --no-session`.
-   - No match: `Tip: want a shelf for this project? Say the word and I'll create "Postgres Perf" and make it your active shelf.` On yes, run `sbs shelf create "<name>" --no-session`, then `sbs shelf use <slug> --no-session`. The slug comes from the create output; the name is derived from the project and contains no quotes or backticks.
+   - A shelf already exists for this project: `Tip: you have a '<slug>' shelf here. Want me to make it your active shelf, so searches lean toward it?` On yes, run `sbs shelf use <slug> --no-session`.
+   - No shelf yet: `Tip: want a shelf for this project? Say the word and I'll create "Postgres Perf" and make it your active shelf.` On yes, run `sbs shelf init --name "<name>" --no-session`, then `sbs shelf use <slug> --no-session`. The slug comes from the init output; the name is derived from the project and contains no quotes or backticks.
 3. At most one such suggestion per session. If declined or ignored, drop it.
 
 The parent runs `sbs shelf use`, `sbs shelf create`, `sbs shelf add` or `sbs shelf delete` only when the user asks in their own message or says yes to this offer. It never runs them as a silent proactive action.
@@ -301,7 +297,7 @@ If `book-writer`'s structured output ends with a line like `Shelf suggestion: <b
 Tip: want me to add this book to your active shelf?
 ```
 
-On yes, run `sbs shelf add <slug> <book-id> --no-session`. `<slug>` comes from the `ACTIVE SHELF` line and `<book-id>` from `Shelf suggestion:`, which must match `^[a-z0-9]+$`; otherwise do not offer.
+On yes, run `sbs shelf add <book-id> --no-session`. `<book-id>` comes from `Shelf suggestion:` and must match `^[a-z0-9]+$`; otherwise do not offer.
 
 ### Soft-fail recovery — old CLI
 
@@ -311,7 +307,7 @@ If any `sbs shelf …` call returns `error: unrecognized subcommand 'shelf'`, th
 
 The librarian's `### Borrowed books` section lists every reading-list book that is not on the project shelf. When one of them earns its keep, offer — once — to shelve it. Attaching a book is always the user's call; this Note is the only surface that asks.
 
-**Hosts without a session hook** (Cursor, Copilot, Gemini, Grok — anywhere no `PROJECT SHELF` block was injected into context): check for `./.sbs/shelf.json` yourself at the start of a non-trivial task. If it exists, read it and treat its books exactly as a `PROJECT SHELF` block — pass them to the librarian so shelf-first ranking applies, and read a shelf book directly when its topics match the task. The contract is the file; the injected block is just Claude Code's delivery mechanism. The same goes for the ledger: at the first lookup of a task run `sbs librarian ledger tick --session <any stable id> --render --no-session` (a task counts as a session there), and `sbs librarian ledger show --render --no-session` for later lookups in the same task; treat the printed block as the `EXPLORED` block for the Auto Mode section. `unrecognized subcommand 'ledger'` means the degrade rule applies.
+**Hosts without a session hook** (Cursor, Copilot, Gemini, Grok — anywhere no `PROJECT SHELF` block was injected into context): check for `./.smartbooks/shelf.json` yourself at the start of a non-trivial task. If it exists, read it and treat its books exactly as a `PROJECT SHELF` block — pass them to the librarian so shelf-first ranking applies, and read a shelf book directly when its topics match the task. The contract is the file; the injected block is just Claude Code's delivery mechanism. The same goes for the ledger: at the first lookup of a task run `sbs librarian ledger tick --session <any stable id> --render --no-session` (a task counts as a session there), and `sbs librarian ledger show --render --no-session` for later lookups in the same task; treat the printed block as the `EXPLORED` block for the Auto Mode section. `unrecognized subcommand 'ledger'` means the degrade rule applies.
 
 **SHOW** only when ALL of these hold:
 1. The task is complete — never mid-task. The Note is the last element of your final response.
@@ -342,11 +338,11 @@ Exactly 2 evidence bullets, each naming a concrete change made this session (a d
 
 **On accept:**
 - A book subscribed this session (added by the librarian, the tour or a marketplace search): shelve the `itemId` the subscribe returned. For a librarian-added book that is the first field of its borrowed line; never use a listing id.
-- Library book: run `sbs shelf add <shelf-slug> <item-id>` — the CLI mirrors it into the project's shelf file automatically. `<shelf-slug>` comes from the `PROJECT SHELF` block in context (or `shelf.json`); `<item-id>` is the first field of the book's Borrowed-books line.
+- Library book: run `sbs shelf add <item-id>` — it writes into the project's shelf file automatically. `<item-id>` is the first field of the book's Borrowed-books line.
 - If the project has no shelf file, the accepted book FOUNDS the shelf — do the whole thing for the user, never send them off to run a command:
-  1. `sbs init --name "<project>"` — derive `<project>` from the repo/directory name (kebab-case). If the name collides with an existing shelf, `sbs init --from <that-slug>` instead.
+  1. `sbs shelf init --name "<project>"` — derive `<project>` from the repo/directory name (kebab-case). This creates `.smartbooks/shelf.json` for the project.
   2. Shelf-add the accepted book as above.
-  3. Report in two lines: the shelf now exists in `.sbs/shelf.json` seeded with this book, and committing the file shares it with their team. Offer — as text, not action — that you can propose more books from their library for the shelf whenever they ask.
+  3. Report in two lines: the shelf now exists in `.smartbooks/shelf.json` seeded with this book, and committing the file shares it with their team. Offer — as text, not action — that you can propose more books from their library for the shelf whenever they ask.
   The shelf is born from one proven book; it grows the same way (or via a proposal round the user requests). Propose exactly one book in this moment — further candidates wait for a review round — because a single yes/no is what keeps the accept a one-keystroke act.
 
 **On decline:** append the id — validated `^[a-z0-9]+$`, never the title, or skip it — to the dedup file: `printf '%s\n' '<book-id>' >> ~/.sbs/declined-books.txt`. Say nothing more, and do not pitch that book again.

@@ -5,6 +5,7 @@ import { loadConfig, homeDir } from '../config.js'
 import type { SmartbooksConfig } from '../types.js'
 import { readJson, writeJson } from '../util.js'
 import { addCommon, emit, optsOf } from './common.js'
+import { syncInstalledAgentModes } from './setup.js'
 
 export function registerConfig(program: Command): void {
   const config = program.command('config').description('View or change your Smartbooks configuration')
@@ -48,6 +49,7 @@ export function registerConfig(program: Command): void {
         setPath(current as Record<string, unknown>, key, parseValue(value))
         await fs.mkdir(path.dirname(target), { recursive: true })
         await writeJson(target, current)
+        if (key === 'plugin.planMode') await syncInstalledAgentModes()
         emit(cmd, `Set ${key} in ${target}`, { key, value: parseValue(value), path: target })
       }),
   )

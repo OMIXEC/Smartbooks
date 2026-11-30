@@ -79,7 +79,7 @@ JSON: `{ items, pages, byType }`.
 | `items import <file> [--title] [--author]` | Markdown book import |
 | `items create <title> [--file] [--content] [--kind]` | Create a Markdown item |
 | `items put <id>[:page] [--file] [--content] [--expect-version]` | Replace a page or whole document |
-| `items append <id> [--file] [--content] [--prepend]` | Append/prepend content |
+| `items append <id> [--file] [--content] [--prepend]` | Add page(s) parsed from Markdown headings |
 | `items remove <id> [--yes]` | Remove from the library |
 | `items enrich <id> [--title] [--author] [--description]` | Metadata only |
 | `items reprocess <id>` | Re-ingest from the source file |
@@ -105,7 +105,7 @@ is the expected value.
 | Command | Notes |
 |---|---|
 | `marketplace browse [--limit] [--sort newest\|popular\|az] [--tag] [--compact] [--json]` | Local `catalog/books.json` |
-| `marketplace subscribe <listing-id> [--json]` | Ingests the listing file; returns `{ code, itemId, title }`; `CONFLICT` when already present |
+| `marketplace subscribe <listing-id> [--domain <d>] [--json]` | Ingests the listing file; returns `{ code, itemId, title }`; `SUBSCRIBED` on add, `CONFLICT` when already present; `--domain` records a ledger hit |
 | `marketplace unsubscribe <listing-id>` | Removes the subscribed item |
 | `marketplace publish <id> [--submit]` | Local readiness checks |
 | `marketplace status <id>` | Subscription/item state |
@@ -147,6 +147,11 @@ The project root is the nearest ancestor holding `.smartbooks/shelf.json` or `.g
 | `setup` | Installs into every detected agent |
 | `setup --status` / `setup --list [--json]` | Detection/install state |
 | `setup --enable <agents|all>` / `--disable <agents|all>` | |
+
+`setup` selects the instruction fragment from `plugin.planMode`
+(`always`, `smart`, `ask`, `off`). Codex, GitHub Copilot, Cursor, Gemini CLI,
+Grok, OpenCode and OMP receive a mode block; Claude Code reads the mode from its
+session hook. `config set plugin.planMode <mode>` re-renders installed agents.
 | `config show [--json]` | Effective merged config |
 | `config get <key>` | Dot path |
 | `config set <key> <value> [--project|--global]` | Defaults to the project config when present |

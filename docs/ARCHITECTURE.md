@@ -9,14 +9,17 @@ workflow fire at the right moment.
 
 ```
 .claude-plugin/       Claude Code plugin + marketplace manifests, icon
-agents/               librarian, item-reader, book-writer, book-enricher (Claude Code)
+agents/               canonical librarian, item-reader, book-writer, book-enricher
 bin/sbs            plugin entrypoint
+bundle-metadata.json  bundle version, minimum CLI, hook files
 catalog/books.json    local marketplace listings
-codex/                Codex agents, rules and AGENTS.md fragment
+codex/                Codex skill, agents, rules, AGENTS fragment, modes
+context/modes/        generic mode fragments for hookless hosts
+github-copilot/       Copilot skill, agents, AGENTS fragment, modes
 docs/                 this architecture, CLI spec, configuration, reverse-engineering
 hooks/hooks.json      SessionStart, PostToolUse, SessionEnd
-scripts/              install.sh, verify.mjs
-skills/smartbooks/        SKILL.md
+scripts/              install.sh, verify.mjs, build-agents.mjs
+skills/smartbooks/        canonical SKILL.md
 src/
   cli.ts              command registration
   config.ts           config merge and root resolution
@@ -110,9 +113,17 @@ human text or JSON via `emit`.
 
 ## Plugin
 
-- `skills/smartbooks/SKILL.md` — the workflow: plan mode, auto mode, explicit
-  research, citations, manuscripts, writing, shelf, health.
-- `agents/*.md` — Claude Code subagents with frontmatter.
+- `skills/smartbooks/SKILL.md` — the canonical workflow: plan mode, auto mode,
+  explicit research, citations, manuscripts, writing, shelf, catalog, setup.
+  `SKILL.md`, `codex/SKILL.md` and `github-copilot/SKILL.md` are kept identical
+  by `npm run build:agents`.
+- `agents/*.md` — the four canonical subagents. `npm run build:agents` renders
+  them into `codex/agents/*.toml` and `github-copilot/agents/*.agent.md`.
+- `codex/modes/{always,ask,smart}.md` — Codex instruction fragments selected by
+  `plugin.planMode`.
+- `github-copilot/{modes,agents}` — Copilot fragments and agent files.
+- `context/modes/{always,ask,smart}.md` — generic fragments for hosts without a
+  session hook (Cursor, Gemini CLI, Grok, OpenCode, OMP).
 - `hooks/hooks.json` — `SessionStart` runs `dist/hooks/session-start.js`;
   `PostToolUse` runs the read tracker; `SessionEnd` closes the access session.
 - `dist/hooks/session-start.js` — reads config, items, manuscripts, shelf and
@@ -124,18 +135,28 @@ human text or JSON via `emit`.
 
 ## Setup
 
-`sbs setup` detects `~/.claude`, `~/.codex`, `~/.gemini`, `~/.cursor`,
-`~/.copilot`, `~/.grok`. For each detected agent it copies only smartbooks's files:
+`sbs setup` detects `~/.claude`, `~/.codex`, `~/.config/opencode`, `~/.omp`,
+`~/.gemini`, `~/.cursor`, `~/.copilot`, `~/.grok`. For each detected agent it
+copies only smartbooks's files and selects the instruction fragment from
+`plugin.planMode` (`always`, `smart`, `ask`, or `off`):
 
 - Claude Code: plugin cache + local marketplace + `installed_plugins.json` +
   `known_marketplaces.json` + `settings.json` merge (enabled plugin, marketplace,
   read-only permissions) + `~/.claude/skills/smartbooks`.
-- Codex: skill, four TOML agents, rules, AGENTS.md block.
-- OpenCode: `~/.config/opencode/skills/smartbooks`, four subagents in
-  `~/.config/opencode/agents`, three commands, and an AGENTS.md block.
-- OMP: `~/.omp/agent/skills/smartbooks`, four subagents in
-  `~/.omp/agent/agents`, and an AGENTS.md block.
-- Others: skill (Copilot also gets the instructions block).
+- Codex: skill, four TOML agents, rules, mode block in `~/.codex/AGENTS.md`.
+- GitHub Copilot: skill, four `.agent.md` agents, mode block in
+  `~/.copilot/copilot-instructions.md`.
+- OpenCode: skill, four subagents, three commands, mode block in `AGENTS.md`.
+- OMP: skill, four subagents, mode block in `AGENTS.md`.
+- Cursor: skill + `~/.cursor/rules/smartbooks.mdc` (`alwaysApply: true`).
+- Gemini CLI: skill + mode block in `~/.gemini/GEMINI.md`.
+- Grok: skill + mode block in `~/.grok/AGENTS.md`.
+
+Mode blocks use `<!-- smartbooks:start v=VERSION -->` / `<!-- smartbooks:end -->`.
+`applyMarkdownBlock` also strips the legacy `# >>> smartbooks >>>` wrapper so an
+older install is migrated rather than duplicated. `plugin.planMode = off`
+removes the block but keeps the skill. `sbs config set plugin.planMode …`
+re-renders every detected, enabled agent immediately.
 
 It also writes `~/.local/bin/sbs` (and a `sbs` symlink) and a marked
 PATH block in the shell rc. `--disable` removes only those files and settings

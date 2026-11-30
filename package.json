@@ -17,18 +17,22 @@
     ".claude-plugin",
     "catalog",
     "codex",
+    "github-copilot",
     "context",
     "opencode",
-    "docs"
+    "docs",
+    "SKILL.md",
+    "bundle-metadata.json"
   ],
   "scripts": {
     "dev": "tsx src/cli.ts",
     "build": "tsup",
+    "build:agents": "node scripts/build-agents.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.mjs",
     "sync": "node dist/cli.js sync",
     "verify": "node scripts/verify.mjs",
-    "prepare": "npm run build"
+    "prepare": "npm run build:agents && npm run build"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",

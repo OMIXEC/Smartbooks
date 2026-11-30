@@ -2,7 +2,7 @@
 # without a prompt. Removed by `sbs setup --disable codex` and by
 # `sbs uninstall`.
 prefix_rule(
-    pattern = ["sbs", "items", ["list", "toc", "read", "get", "search", "cite"]],
+    pattern = ["sbs", "items", ["list", "toc", "read", "get", "search", "cite", "status"]],
     decision = "allow",
     justification = "smartbooks: read the user's local library",
 )
@@ -22,9 +22,14 @@ prefix_rule(
     justification = "smartbooks: note a topic the library lacks",
 )
 prefix_rule(
-    pattern = ["sbs", "marketplace", ["browse", "subscribe"]],
+    pattern = ["sbs", "marketplace", ["browse", "subscribe", "status"]],
     decision = "allow",
     justification = "smartbooks: find and add a local catalog book",
+)
+prefix_rule(
+    pattern = ["sbs", "shelf", ["current", "show"]],
+    decision = "allow",
+    justification = "smartbooks: read this project's shelf",
 )
 prefix_rule(
     pattern = ["sbs", "ms", ["list", "show"]],

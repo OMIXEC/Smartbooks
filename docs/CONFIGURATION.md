@@ -34,4 +34,8 @@ fragment `sbs setup` writes for Codex, GitHub Copilot, Cursor, Gemini CLI, Grok,
 OpenCode and OMP; `off` removes the fragment and keeps the skill. Setting it with
 `sbs config set plugin.planMode <mode>` re-renders every detected, enabled agent.
 
+`plugin.agents` lists the agents `sbs setup` should manage. The default is every
+supported agent: `claude-code`, `codex`, `opencode`, `omp`, `gemini-cli`,
+`cursor`, `github-copilot` and `grok`.
+
 Keep the library directory and backups private. It contains extracted page text and metadata from your source documents.

@@ -17,7 +17,16 @@ export const DEFAULT_CONFIG: SmartbooksConfig = {
     exclude: ['node_modules/**', '.git/**', 'dist/**', '.smartbooks/**', '**/.DS_Store'],
   },
   plugin: {
-    agents: ['claude-code', 'codex', 'gemini-cli', 'cursor'],
+    agents: [
+      'claude-code',
+      'codex',
+      'opencode',
+      'omp',
+      'gemini-cli',
+      'cursor',
+      'github-copilot',
+      'grok',
+    ],
     planMode: 'always',
     autoMode: true,
     marketAutoAdd: true,

@@ -4,10 +4,14 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Command } from 'commander'
+import { loadConfig } from '../config.js'
 import { smartbooksHome, ensureHome } from '../store.js'
 import { exists, nowIso, readJson, writeJson } from '../util.js'
 import { addCommon, emit, optsOf } from './common.js'
 import { VERSION } from './version.js'
+
+type PlanMode = 'always' | 'ask' | 'smart' | 'off'
+type ModeHost = 'codex' | 'github-copilot' | 'context'
 
 type AgentName =
   | 'claude-code'
@@ -46,49 +50,49 @@ const AGENTS: AgentSpec[] = [
     displayName: 'Codex',
     detectionPath: '.codex',
     skillsDir: '.agents/skills/smartbooks',
-    installType: 'codex bundle',
+    installType: 'skill+agents+modes',
   },
   {
     name: 'opencode',
     displayName: 'OpenCode',
     detectionPath: '.config/opencode',
     skillsDir: '.config/opencode/skills/smartbooks',
-    installType: 'skill+agents',
+    installType: 'skill+agents+modes',
   },
   {
     name: 'omp',
     displayName: 'OMP',
     detectionPath: '.omp',
     skillsDir: '.omp/agent/skills/smartbooks',
-    installType: 'skill+agents',
+    installType: 'skill+agents+modes',
   },
   {
     name: 'gemini-cli',
     displayName: 'Gemini CLI',
     detectionPath: '.gemini',
     skillsDir: '.gemini/skills/smartbooks',
-    installType: 'skill',
+    installType: 'skill+instructions',
   },
   {
     name: 'cursor',
     displayName: 'Cursor',
     detectionPath: '.cursor',
     skillsDir: '.cursor/skills/smartbooks',
-    installType: 'skill',
+    installType: 'skill+rules',
   },
   {
     name: 'github-copilot',
     displayName: 'GitHub Copilot',
     detectionPath: '.copilot',
     skillsDir: '.copilot/skills/smartbooks',
-    installType: 'skill+bundle',
+    installType: 'skill+agents+modes',
   },
   {
     name: 'grok',
     displayName: 'Grok',
     detectionPath: '.grok',
     skillsDir: '.grok/skills/smartbooks',
-    installType: 'skill',
+    installType: 'skill+instructions',
   },
 ]
 
@@ -139,6 +143,68 @@ function pluginRoot(): string {
 
 function homePath(...parts: string[]): string {
   return path.join(os.homedir(), ...parts)
+}
+
+async function planMode(): Promise<PlanMode> {
+  const cfg = await loadConfig()
+  return cfg.plugin.planMode
+}
+
+async function modeBody(host: ModeHost, mode: PlanMode): Promise<string | null> {
+  if (mode === 'off') return null
+  return fs.readFile(path.join(pluginRoot(), host, 'modes', `${mode}.md`), 'utf8')
+}
+
+async function instructionFiles(host: AgentName): Promise<string[]> {
+  switch (host) {
+    case 'codex':
+      return [homePath('.codex', 'AGENTS.md')]
+    case 'github-copilot':
+      return [homePath('.copilot', 'copilot-instructions.md')]
+    case 'gemini-cli':
+      return [homePath('.gemini', 'GEMINI.md')]
+    case 'grok':
+      return [homePath('.grok', 'AGENTS.md')]
+    case 'opencode':
+      return [homePath('.config', 'opencode', 'AGENTS.md')]
+    case 'omp':
+      return [homePath('.omp', 'agent', 'AGENTS.md')]
+    default:
+      return []
+  }
+}
+
+function modeHost(host: AgentName): ModeHost {
+  if (host === 'codex') return 'codex'
+  if (host === 'github-copilot') return 'github-copilot'
+  return 'context'
+}
+
+async function applyInstructionBlock(host: AgentName, mode: PlanMode): Promise<void> {
+  const body = await modeBody(modeHost(host), mode)
+  for (const file of await instructionFiles(host)) {
+    await applyMarkdownBlock(file, body)
+  }
+}
+
+async function applyCursorRule(mode: PlanMode): Promise<void> {
+  const file = homePath('.cursor', 'rules', 'smartbooks.mdc')
+  const body = await modeBody('context', mode)
+  if (!body) {
+    await fs.rm(file, { force: true })
+    return
+  }
+  const content = [
+    '---',
+    'description: Smartbooks — local book library for coding agents',
+    'globs:',
+    'alwaysApply: true',
+    '---',
+    '',
+    renderMarkdownBlock(body),
+  ].join('\n')
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, content, 'utf8')
 }
 
 async function readAgentsFile(): Promise<AgentsFile> {
@@ -207,6 +273,19 @@ async function installAll() {
   return { installed: installedNames, failed }
 }
 
+export async function syncInstalledAgentModes(): Promise<void> {
+  const file = await readAgentsFile()
+  for (const spec of AGENTS) {
+    if (file.disabled.includes(spec.name)) continue
+    if (!(await detect(spec))) continue
+    try {
+      await installAgent(spec)
+    } catch {
+      // A refresh must not fail a config change.
+    }
+  }
+}
+
 async function setEnabled(names: AgentName[], enable: boolean) {
   const file = await readAgentsFile()
   const installedNames: string[] = []
@@ -256,8 +335,10 @@ async function installAgent(spec: AgentSpec): Promise<void> {
       return installOmp()
     case 'github-copilot':
       return installCopilot()
+    case 'cursor':
+      return installCursor()
     default:
-      return installSkillOnly(spec)
+      return installInstructionAgent(spec)
   }
 }
 
@@ -265,6 +346,16 @@ async function installSkillOnly(spec: AgentSpec): Promise<void> {
   const dest = homePath(spec.skillsDir)
   await fs.mkdir(dest, { recursive: true })
   await fs.copyFile(path.join(pluginRoot(), 'skills', 'smartbooks', 'SKILL.md'), path.join(dest, 'SKILL.md'))
+}
+
+async function installInstructionAgent(spec: AgentSpec): Promise<void> {
+  await installSkillOnly(spec)
+  await applyInstructionBlock(spec.name, await planMode())
+}
+
+async function installCursor(): Promise<void> {
+  await copySkillTo('.cursor/skills/smartbooks')
+  await applyCursorRule(await planMode())
 }
 
 async function installClaudeCode(): Promise<void> {
@@ -351,7 +442,7 @@ async function installCodex(): Promise<void> {
   const root = pluginRoot()
   const skillDir = homePath('.agents', 'skills', 'smartbooks')
   await fs.mkdir(skillDir, { recursive: true })
-  await fs.copyFile(path.join(root, 'skills', 'smartbooks', 'SKILL.md'), path.join(skillDir, 'SKILL.md'))
+  await fs.copyFile(path.join(root, 'codex', 'SKILL.md'), path.join(skillDir, 'SKILL.md'))
 
   const agentsDir = homePath('.codex', 'agents')
   await fs.mkdir(agentsDir, { recursive: true })
@@ -362,18 +453,22 @@ async function installCodex(): Promise<void> {
   await fs.mkdir(rulesDir, { recursive: true })
   await fs.copyFile(path.join(root, 'codex', 'rules', 'smartbooks.rules'), path.join(rulesDir, 'smartbooks.rules'))
 
-  const agentsFile = homePath('.codex', 'AGENTS.md')
-  const fragment = await fs.readFile(path.join(root, 'codex', 'AGENTS.fragment.md'), 'utf8')
-  await upsertBlock(agentsFile, 'smartbooks', fragment)
+  await applyInstructionBlock('codex', await planMode())
 }
 
 async function installCopilot(): Promise<void> {
   const root = pluginRoot()
   const skillDir = homePath('.copilot', 'skills', 'smartbooks')
   await fs.mkdir(skillDir, { recursive: true })
-  await fs.copyFile(path.join(root, 'skills', 'smartbooks', 'SKILL.md'), path.join(skillDir, 'SKILL.md'))
-  const fragment = await fs.readFile(path.join(root, 'codex', 'AGENTS.fragment.md'), 'utf8')
-  await upsertBlock(homePath('.copilot', 'copilot-instructions.md'), 'smartbooks', fragment)
+  await fs.copyFile(path.join(root, 'github-copilot', 'SKILL.md'), path.join(skillDir, 'SKILL.md'))
+
+  const agentsDir = homePath('.copilot', 'agents')
+  await fs.mkdir(agentsDir, { recursive: true })
+  for (const f of await fs.readdir(path.join(root, 'github-copilot', 'agents'))) {
+    await fs.copyFile(path.join(root, 'github-copilot', 'agents', f), path.join(agentsDir, f))
+  }
+
+  await applyInstructionBlock('github-copilot', await planMode())
 }
 
 interface HarnessAgentProfile {
@@ -407,7 +502,6 @@ async function readAgentSource(file: string): Promise<{ description: string; bod
 }
 
 async function installOmp(): Promise<void> {
-  const root = pluginRoot()
   await copySkillTo('.omp/agent/skills/smartbooks')
 
   const agentsDir = homePath('.omp', 'agent', 'agents')
@@ -427,8 +521,8 @@ async function installOmp(): Promise<void> {
     await fs.writeFile(path.join(agentsDir, `${name}.md`), content, 'utf8')
   }
 
-  const fragment = await fs.readFile(path.join(root, 'context', 'smartbooks.md'), 'utf8')
-  await upsertMarkdownBlock(homePath('.omp', 'agent', 'AGENTS.md'), 'smartbooks', fragment)
+  const fragment = await modeBody('context', await planMode())
+  await applyMarkdownBlock(homePath('.omp', 'agent', 'AGENTS.md'), fragment)
 }
 
 async function installOpencode(): Promise<void> {
@@ -472,8 +566,8 @@ async function installOpencode(): Promise<void> {
     await fs.copyFile(path.join(root, 'opencode', 'commands', file), path.join(commandsDir, file))
   }
 
-  const fragment = await fs.readFile(path.join(root, 'context', 'smartbooks.md'), 'utf8')
-  await upsertMarkdownBlock(homePath('.config', 'opencode', 'AGENTS.md'), 'smartbooks', fragment)
+  const fragment = await modeBody('context', await planMode())
+  await applyMarkdownBlock(homePath('.config', 'opencode', 'AGENTS.md'), fragment)
 }
 
 async function installBinary(): Promise<void> {
@@ -524,20 +618,28 @@ async function upsertBlock(file: string, name: string, body: string): Promise<vo
   await fs.writeFile(file, `${next ? next + '\n\n' : ''}${block}`, 'utf8')
 }
 
-async function upsertMarkdownBlock(file: string, name: string, body: string): Promise<void> {
-  const start = `<!-- ${name}:start -->`
-  const end = `<!-- ${name}:end -->`
+function renderMarkdownBlock(body: string): string {
+  return `<!-- smartbooks:start v=${VERSION} -->\n${body.trim()}\n<!-- smartbooks:end -->\n`
+}
+
+function stripSmartbooksBlocks(current: string): string {
+  return current
+    .replace(/<!-- smartbooks:start(?: v=[^>]*)? -->[\s\S]*?<!-- smartbooks:end -->\n?/g, '')
+    .replace(/# >>> smartbooks >>>[\s\S]*?# <<< smartbooks <<<\n?/g, '')
+    .trimEnd()
+}
+
+async function applyMarkdownBlock(file: string, body: string | null): Promise<void> {
   let current = ''
   try {
     current = await fs.readFile(file, 'utf8')
   } catch {
     current = ''
   }
-  const re = new RegExp(`${escapeRe(start)}[\\s\\S]*?${escapeRe(end)}\\n?`, 'g')
-  const next = current.replace(re, '').trimEnd()
-  const block = `${start}\n${body.trimEnd()}\n${end}\n`
+  const next = stripSmartbooksBlocks(current)
+  const block = body ? renderMarkdownBlock(body) : ''
   await fs.mkdir(path.dirname(file), { recursive: true })
-  await fs.writeFile(file, `${next ? next + '\n\n' : ''}${block}`, 'utf8')
+  await fs.writeFile(file, `${next ? `${next}\n\n` : ''}${block}`, 'utf8')
 }
 
 async function removeAgent(spec: AgentSpec): Promise<void> {
@@ -565,7 +667,7 @@ async function removeAgent(spec: AgentSpec): Promise<void> {
       if (f.startsWith('smartbooks-')) await fs.rm(path.join(homePath('.codex', 'agents'), f), { force: true })
     }
     await fs.rm(homePath('.codex', 'rules', 'smartbooks.rules'), { force: true })
-    await removeBlock(homePath('.codex', 'AGENTS.md'), 'smartbooks')
+    await applyMarkdownBlock(homePath('.codex', 'AGENTS.md'), null)
     return
   }
   if (spec.name === 'opencode') {
@@ -576,7 +678,7 @@ async function removeAgent(spec: AgentSpec): Promise<void> {
     for (const f of await fs.readdir(homePath('.config', 'opencode', 'commands')).catch(() => [])) {
       if (f.startsWith('smartbooks-')) await fs.rm(path.join(homePath('.config', 'opencode', 'commands'), f), { force: true })
     }
-    await removeMarkdownBlock(homePath('.config', 'opencode', 'AGENTS.md'), 'smartbooks')
+    await applyMarkdownBlock(homePath('.config', 'opencode', 'AGENTS.md'), null)
     return
   }
   if (spec.name === 'omp') {
@@ -584,38 +686,27 @@ async function removeAgent(spec: AgentSpec): Promise<void> {
     for (const f of await fs.readdir(homePath('.omp', 'agent', 'agents')).catch(() => [])) {
       if (f.startsWith('smartbooks-')) await fs.rm(path.join(homePath('.omp', 'agent', 'agents'), f), { force: true })
     }
-    await removeMarkdownBlock(homePath('.omp', 'agent', 'AGENTS.md'), 'smartbooks')
+    await applyMarkdownBlock(homePath('.omp', 'agent', 'AGENTS.md'), null)
     return
   }
   if (spec.name === 'github-copilot') {
     await fs.rm(homePath('.copilot', 'skills', 'smartbooks'), { recursive: true, force: true })
-    await removeBlock(homePath('.copilot', 'copilot-instructions.md'), 'smartbooks')
+    for (const f of await fs.readdir(homePath('.copilot', 'agents')).catch(() => [])) {
+      if (f.startsWith('smartbooks-')) await fs.rm(path.join(homePath('.copilot', 'agents'), f), { force: true })
+    }
+    await applyMarkdownBlock(homePath('.copilot', 'copilot-instructions.md'), null)
+    return
+  }
+  if (spec.name === 'cursor') {
+    await fs.rm(homePath('.cursor', 'skills', 'smartbooks'), { recursive: true, force: true })
+    await fs.rm(homePath('.cursor', 'rules', 'smartbooks.mdc'), { force: true })
     return
   }
   await fs.rm(homePath(spec.skillsDir), { recursive: true, force: true })
-}
-
-async function removeBlock(file: string, name: string): Promise<void> {
-  const start = `# >>> ${name} >>>`
-  const end = `# <<< ${name} <<<`
-  try {
-    const current = await fs.readFile(file, 'utf8')
-    const re = new RegExp(`${escapeRe(start)}[\\s\\S]*?${escapeRe(end)}\\n?`, 'g')
-    await fs.writeFile(file, current.replace(re, '').trimEnd() + '\n', 'utf8')
-  } catch {
-    // nothing to remove
-  }
-}
-
-async function removeMarkdownBlock(file: string, name: string): Promise<void> {
-  const start = `<!-- ${name}:start -->`
-  const end = `<!-- ${name}:end -->`
-  try {
-    const current = await fs.readFile(file, 'utf8')
-    const re = new RegExp(`${escapeRe(start)}[\\s\\S]*?${escapeRe(end)}\\n?`, 'g')
-    await fs.writeFile(file, current.replace(re, '').trimEnd() + '\n', 'utf8')
-  } catch {
-    // nothing to remove
+  if (spec.name === 'gemini-cli' || spec.name === 'grok') {
+    for (const file of await instructionFiles(spec.name)) {
+      await applyMarkdownBlock(file, null)
+    }
   }
 }
 

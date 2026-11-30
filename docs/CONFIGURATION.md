@@ -17,4 +17,21 @@ Set `SMARTBOOKS_HOME` to choose the library directory. Its default is `~/.smartb
 
 Run `sbs config show` to inspect the effective configuration, `sbs scan` to preview matching files, and `sbs sync` to ingest them. `sbs config set --project` writes the project configuration. `sbs setup --status` reports detected agent integrations.
 
+## Agent consultation
+
+```json
+{
+  "plugin": {
+    "planMode": "always",
+    "autoMode": true,
+    "marketAutoAdd": true
+  }
+}
+```
+
+`planMode` is `always`, `smart`, `ask` or `off`. It selects the instruction
+fragment `sbs setup` writes for Codex, GitHub Copilot, Cursor, Gemini CLI, Grok,
+OpenCode and OMP; `off` removes the fragment and keeps the skill. Setting it with
+`sbs config set plugin.planMode <mode>` re-renders every detected, enabled agent.
+
 Keep the library directory and backups private. It contains extracted page text and metadata from your source documents.

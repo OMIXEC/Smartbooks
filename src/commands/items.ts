@@ -11,7 +11,7 @@ import {
   updateItemMeta,
 } from '../store.js'
 import type { Item } from '../types.js'
-import { normalizeText, nowIso, oneLine, printError } from '../util.js'
+import { contentHash, normalizeText, nowIso, oneLine, printError } from '../util.js'
 import {
   addCommon,
   emit,
@@ -217,7 +217,7 @@ export function registerItems(program: Command): void {
   addCommon(
     items
       .command('append <id>')
-      .description('Append content to a document without re-sending the whole body')
+      .description('Add page(s) to a document without re-sending the whole body')
       .option('--file <file>', 'Read content from a file')
       .option('--content <text>', 'Content')
       .option('--prepend', 'Prepend instead of append')
@@ -226,20 +226,37 @@ export function registerItems(program: Command): void {
         if (!item) return notFound(cmd, id)
         const raw = normalizeText(await contentFrom(optsOf(cmd)))
         if (!raw) return printError('USAGE', 'Provide --file or --content.')
-        if (optsOf(cmd).prepend) {
-          const first = item.pages[0]
-          if (first) first.text = `${raw}\n\n${first.text}`
-          else item.pages.push({ n: 1, label: 'Page 1', text: raw })
-        } else {
-          const last = item.pages.at(-1)
-          if (last) last.text = `${last.text}\n\n${raw}`
-          else item.pages.push({ n: 1, label: 'Page 1', text: raw })
+        const parsed = ingestContent(raw, item.title, item.sourceType === 'html' ? 'html' : 'markdown', {
+          title: item.title,
+          kind: item.kind,
+        })
+        const tooBig = parsed.pages.find(p => Buffer.byteLength(p.text) > 20_000)
+        if (tooBig) {
+          return printError('PAGE_TOO_LARGE', `Page 1 of the addition is ${Buffer.byteLength(tooBig.text)} bytes; the limit is 20,000. Split it into pages, each starting with "# ".`)
         }
-        const big = item.pages.find(p => Buffer.byteLength(p.text) > 20_000)
-        if (big) {
-          return printError('PAGE_TOO_LARGE', `Page ${big.n} would be ${Buffer.byteLength(big.text)} bytes; the limit is 20,000. Split it into pages, each starting with "# ".`)
+        if (optsOf(cmd).prepend) {
+          const shift = parsed.pages.length
+          item.pages = [
+            ...parsed.pages.map((p, i) => ({ ...p, n: i + 1 })),
+            ...item.pages.map(p => ({ ...p, n: p.n + shift })),
+          ]
+          item.toc = [
+            ...parsed.toc,
+            ...item.toc.map(t => ({ ...t, page: t.page + shift })),
+          ]
+        } else {
+          const offset = item.pages.length
+          item.pages = [
+            ...item.pages,
+            ...parsed.pages.map((p, i) => ({ ...p, n: offset + i + 1 })),
+          ]
+          item.toc = [
+            ...item.toc,
+            ...parsed.toc.map(t => ({ ...t, page: t.page + offset })),
+          ]
         }
         item.pageCount = item.pages.length
+        item.contentHash = contentHash(item.pages.map(p => p.text).join(''))
         item.updatedAt = nowIso()
         await saveItem(item)
         emit(cmd, `Updated ${item.title} (${item.pageCount} pages)`, { id: item.id, pageCount: item.pageCount })

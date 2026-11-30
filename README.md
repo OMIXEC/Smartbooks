@@ -51,6 +51,27 @@ sbs setup --enable codex
 sbs setup --disable codex
 ```
 
+## Consultation modes
+
+`plugin.planMode` controls how eagerly the agent consults the library. Setup
+writes the matching instruction fragment for Codex, GitHub Copilot, Cursor,
+Gemini CLI, Grok, OpenCode and OMP:
+
+| Mode | Behavior |
+|---|---|
+| `always` | Consult the library for every non-trivial task in a book domain (default). |
+| `smart` | Decide silently, and consult when the task likely overlaps a book. |
+| `ask` | Ask once before consulting, default yes. |
+| `off` | Never nudge; the skill is still installed. |
+
+```sh
+sbs config set plugin.planMode smart
+sbs setup --status
+```
+
+Changing `plugin.planMode` re-renders every detected, enabled agent. Claude Code
+reads the mode from its session hook at the start of each session.
+
 ## Add and read a book
 
 ```sh

@@ -44,7 +44,81 @@ test('setup creates sbs and preserves unrelated executables', () => {
   assert.ok(existsSync(path.join(home, '.local/bin/sbs')))
   assert.ok(existsSync(path.join(home, '.agents/skills/smartbooks/SKILL.md')))
   assert.ok(existsSync(path.join(home, '.codex/agents/smartbooks-librarian.toml')))
+  const agents = readFileSync(path.join(home, '.codex/AGENTS.md'), 'utf8')
+  assert.match(agents, /<!-- smartbooks:start v=/)
+  assert.match(agents, /Explored ledger/)
 })
+
+test('setup selects the Codex mode from plugin.planMode', () => {
+  const home = mkdtempSync(path.join(tmpdir(), 'smartbooks-mode-'))
+  mkdirSync(path.join(home, '.codex'), { recursive: true })
+  mkdirSync(path.join(home, 'library'), { recursive: true })
+  writeFileSync(
+    path.join(home, 'library/config.json'),
+    JSON.stringify({ plugin: { planMode: 'smart' } }),
+  )
+  run(home, 'setup')
+  const smart = readFileSync(path.join(home, '.codex/AGENTS.md'), 'utf8')
+  assert.match(smart, /Assess first, then decide/)
+  assert.doesNotMatch(smart, /Ask before consulting the library/)
+
+  writeFileSync(
+    path.join(home, 'library/config.json'),
+    JSON.stringify({ plugin: { planMode: 'off' } }),
+  )
+  run(home, 'setup')
+  assert.equal(readFileSync(path.join(home, '.codex/AGENTS.md'), 'utf8').trim(), '')
+})
+
+test('setup installs Copilot agents and its own instruction block', () => {
+  const home = mkdtempSync(path.join(tmpdir(), 'smartbooks-copilot-'))
+  mkdirSync(path.join(home, '.copilot'), { recursive: true })
+  run(home, 'setup')
+  const agentsDir = path.join(home, '.copilot/agents')
+  for (const name of ['librarian', 'item-reader', 'book-writer', 'book-enricher']) {
+    const file = path.join(agentsDir, `smartbooks-${name}.agent.md`)
+    assert.ok(existsSync(file), file)
+    assert.match(readFileSync(file, 'utf8'), /^---\nname: smartbooks-/)
+  }
+  const instructions = readFileSync(path.join(home, '.copilot/copilot-instructions.md'), 'utf8')
+  assert.match(instructions, /smartbooks-librarian/)
+  assert.match(instructions, /<!-- smartbooks:start v=/)
+  assert.doesNotMatch(instructions, /Codex has no session hook/)
+
+  JSON.parse(run(home, 'setup', '--disable', 'github-copilot'))
+  assert.equal(existsSync(path.join(agentsDir, 'smartbooks-librarian.agent.md')), false)
+  assert.doesNotMatch(
+    readFileSync(path.join(home, '.copilot/copilot-instructions.md'), 'utf8'),
+    /smartbooks:start/,
+  )
+})
+
+test('setup writes a Cursor rule and Gemini instructions', () => {
+  const home = mkdtempSync(path.join(tmpdir(), 'smartbooks-rules-'))
+  mkdirSync(path.join(home, '.cursor'), { recursive: true })
+  mkdirSync(path.join(home, '.gemini'), { recursive: true })
+  run(home, 'setup')
+  const rule = readFileSync(path.join(home, '.cursor/rules/smartbooks.mdc'), 'utf8')
+  assert.match(rule, /alwaysApply: true/)
+  assert.match(rule, /<!-- smartbooks:start v=/)
+  assert.match(readFileSync(path.join(home, '.gemini/GEMINI.md'), 'utf8'), /smartbooks/)
+})
+
+test('append adds new pages and keeps the table of contents aligned', () => {
+  const home = mkdtempSync(path.join(tmpdir(), 'smartbooks-append-'))
+  const file = path.join(home, 'book.md')
+  writeFileSync(file, '# One\n\nFirst.\n\n# Two\n\nSecond.')
+  const item = JSON.parse(run(home, 'items', 'add', file)).item
+  const addition = path.join(home, 'addition.md')
+  writeFileSync(addition, '# Three\n\nThird.')
+  const result = JSON.parse(run(home, 'items', 'append', item.id, '--file', addition))
+  assert.equal(result.pageCount, 3)
+  const page = JSON.parse(run(home, 'items', 'read', item.id, '--page', '3'))
+  assert.match(page.pages[0].text, /Third/)
+  const toc = JSON.parse(run(home, 'items', 'toc', item.id))
+  assert.equal(toc.toc.at(-1).page, 3)
+})
+
 
 test('long Unicode passages can be reconstructed within byte limits and continue to later pages', () => {
   const home = mkdtempSync(path.join(tmpdir(), 'smartbooks-long-'))

@@ -1,10 +1,10 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import type { Command } from 'commander'
-import { smartbooksHome, findItemBySource, getItem, removeItem, saveItem } from '../store.js'
+import { smartbooksHome, findItemBySource, getItem, recordLedger, removeItem, saveItem } from '../store.js'
 import { ingestFile } from '../ingest/index.js'
 import type { Listing } from '../types.js'
-import { exists, nowIso, printError, readJson, writeJson } from '../util.js'
+import { exists, nowIso, oneLine, printError, readJson, writeJson } from '../util.js'
 import { addCommon, emit, loadCatalog, optsOf, wantJson } from './common.js'
 
 interface Subscription {
@@ -66,6 +66,13 @@ export function registerMarketplace(program: Command): void {
         const existing = await findItemBySource(file)
         if (existing) {
           await recordSubscription(listing.id, existing.id)
+          if (optsOf(cmd).domain) {
+            await recordLedger({
+              domain: oneLine(String(optsOf(cmd).domain)).toLowerCase(),
+              outcome: 'hit',
+              book: existing.id,
+            })
+          }
           emit(cmd, `Already in your library: ${existing.title} (${existing.id})`, {
             code: 'CONFLICT',
             itemId: existing.id,
@@ -81,6 +88,13 @@ export function registerMarketplace(program: Command): void {
         })
         await saveItem(item)
         await recordSubscription(listing.id, item.id)
+        if (optsOf(cmd).domain) {
+          await recordLedger({
+            domain: oneLine(String(optsOf(cmd).domain)).toLowerCase(),
+            outcome: 'hit',
+            book: item.id,
+          })
+        }
         emit(cmd, `Added "${item.title}" to your library (${item.id})`, {
           code: 'SUBSCRIBED',
           itemId: item.id,
